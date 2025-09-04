@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>จองคิวทำเล็บ</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:#fafafa; margin:0; }
+    .container { max-width: 720px; margin: 24px auto; background:#fff; border-radius:16px; box-shadow: 0 10px 25px rgba(0,0,0,.06); padding: 20px; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    .sub { color:#666; margin-bottom:16px; }
+    label { display:block; font-weight:600; margin:16px 0 8px; }
+    input[type="text"], input[type="tel"], input[type="date"], textarea {
+      width:100%; padding:12px 14px; border:1px solid #ddd; border-radius:10px; font-size:16px; box-sizing: border-box;
+    }
+    .grid { display:grid; grid-template-columns: repeat(3,1fr); gap:10px; margin-top:10px; }
+    .slot { padding:12px; border:1px solid #ddd; border-radius:10px; background:#f8f8f8; cursor:pointer; text-align:center; font-weight:600; }
+    .slot:hover { background:#f0f0f0; }
+    .slot[disabled] { background:#f3f3f3; color:#aaa; cursor:not-allowed; text-decoration: line-through; }
+    .slot.active { outline: 3px solid #000; background:#fff; }
+    .row { display:flex; gap:12px; align-items:center; }
+    .row > * { flex:1; }
+    .hint { font-size:13px; color:#666; }
+    .preview { margin-top:8px; max-height:160px; display:block; }
+    button.primary {
+      margin-top:16px; width:100%; padding:14px 16px; border:none; border-radius:12px; font-weight:700; font-size:16px;
+      background:#111; color:#fff; cursor:pointer;
+    }
+    button.primary[disabled] { opacity:.6; cursor:not-allowed; }
+    .msg { margin-top:12px; padding:12px; border-radius:10px; font-size:14px; }
+    .msg.ok { background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; }
+    .msg.err { background:#fef2f2; color:#991b1b; border:1px solid #fecaca; }
+    footer { text-align:center; color:#999; font-size:12px; margin-top:16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>จองคิวทำเล็บ</h1>
+    <div class="sub">เปิดบริการ 13:00–20:00 (คิวละ 2 ชั่วโมง)</div>
+
+    <label for="date">เลือกวันที่</label>
+    <input id="date" type="date" />
+
+    <div id="slotWrap">
+      <label>เลือกเวลา</label>
+      <div id="slots" class="grid"></div>
+      <div class="hint" id="hint"></div>
+    </div>
+
+    <label>ข้อมูลผู้จอง</label>
+    <div class="row">
+      <input id="name" type="text" placeholder="ชื่อ-สกุล" />
+      <input id="phone" type="tel" placeholder="เบอร์โทร" />
+    </div>
+
+    <label for="note">หมายเหตุ (ถ้ามี)</label>
+    <textarea id="note" rows="3" placeholder="เช่น สีเจล/ลาย/บริการเสริม"></textarea>
+
+    <label for="slip">อัปโหลดสลิปโอน</label>
+    <input id="slip" type="file" accept="image/*" />
+    <img id="preview" class="preview" style="display:none" />
+
+    <button id="submit" class="primary">ยืนยันการจอง</button>
+
+    <div id="msg"></div>
+    <footer>ระบบจองคิวทำเล็บ</footer>
+  </div>
+
+  <script>
+    // ✅ ใส่แล้ว: URL เว็บแอป Apps Script ของคุณ
+    const API_BASE = "https://script.google.com/macros/s/AKfycbyXTqwk3zXfrKWK9Jm9lzVB774eJ2g8iON13ygzHg4KYx03e4UfU_qazvW2wfVgtx53/exec";
+
+    const els = {
+      date: document.getElementById('date'),
+      slots: document.getElementById('slots'),
+      hint: document.getElementById('hint'),
+      name: document.getElementById('name'),
+      phone: document.getElementById('phone'),
+      note: document.getElementById('note'),
+      slip: document.getElementById('slip'),
+      preview: document.getElementById('preview'),
+      submit: document.getElementById('submit'),
+      msg: document.getElementById('msg'),
+    };
+
+    let selectedTime = null;
+    let latestSlots = { candidates: [], available: [] };
+
+    function todayYMD() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth()+1).padStart(2,'0');
+      const d = String(now.getDate()).padStart(2,'0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function setMsg(type, text) {
+      els.msg.className = 'msg ' + (type === 'ok' ? 'ok' : 'err');
+      els.msg.textContent = text;
+    }
+    function clearMsg() { els.msg.className = ''; els.msg.textContent = ''; }
+
+    function renderSlots() {
+      els.slots.innerHTML = '';
+      selectedTime = null;
+      const { candidates, available, open, close, duration_hours } = latestSlots;
+
+      if (!candidates || candidates.length === 0) {
+        els.hint.textContent = 'ไม่พบช่วงเวลา';
+        return;
+      }
+      els.hint.textContent = `เปิด ${open}–${close} | คิวละ ${duration_hours} ชม.`;
+
+      candidates.forEach(t => {
+        const btn = document.createElement('button');
+        btn.className = 'slot';
+        btn.type = 'button';
+        btn.textContent = t;
+        const can = available.includes(t);
+        if (!can) btn.setAttribute('disabled','');
+        btn.addEventListener('click', () => {
+          if (btn.hasAttribute('disabled')) return;
+          [...els.slots.querySelectorAll('.slot')].forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          selectedTime = t;
+          clearMsg();
+        });
+        els.slots.appendChild(btn);
+      });
+    }
+
+    async function loadSlots() {
+      const date = els.date.value;
+      if (!date) return;
+      els.slots.innerHTML = 'กำลังโหลด...';
+      try {
+        const url = `${API_BASE}?action=slots&date=${encodeURIComponent(date)}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        latestSlots = data;
+        renderSlots();
+        if (data.note) els.hint.textContent += ` • ${data.note}`;
+      } catch (e) {
+        els.slots.innerHTML = '';
+        setMsg('err', 'โหลดช่วงเวลาไม่สำเร็จ');
+      }
+    }
+
+    els.date.addEventListener('change', loadSlots);
+
+    els.slip.addEventListener('change', () => {
+      const f = els.slip.files[0];
+      if (!f) { els.preview.style.display = 'none'; return; }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        els.preview.src = e.target.result;
+        els.preview.style.display = 'block';
+      };
+      reader.readAsDataURL(f);
+    });
+
+    els.submit.addEventListener('click', async () => {
+      clearMsg();
+      const name = els.name.value.trim();
+      const phone = els.phone.value.trim();
+      const date = els.date.value;
+      const note = els.note.value.trim();
+      const file = els.slip.files[0];
+
+      if (!date) return setMsg('err','โปรดเลือกวันที่');
+      if (!selectedTime) return setMsg('err','โปรดเลือกเวลา');
+      if (!name || !phone) return setMsg('err','โปรดกรอก ชื่อ และ เบอร์โทร');
+      if (!file) return setMsg('err','โปรดอัปโหลดสลิปโอน');
+
+      const fd = new FormData();
+      fd.append('action', 'book');
+      fd.append('name', name);
+      fd.append('phone', phone);
+      fd.append('date', date);
+      fd.append('time', selectedTime);
+      fd.append('note', note);
+      fd.append('slip', file);
+
+      els.submit.disabled = true; els.submit.textContent = 'กำลังบันทึก...';
+      try {
+        const res = await fetch(API_BASE, { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.success) {
+          setMsg('ok', `จองสำเร็จ (#${data.booking_id}) ${data.date} ${data.start}-${data.end}`);
+          await loadSlots();
+          els.note.value = '';
+          els.slip.value = ''; els.preview.style.display='none';
+        } else {
+          const sug = data.suggest_available && data.suggest_available.length
+            ? ` | เวลาที่ว่าง: ${data.suggest_available.join(', ')}`
+            : '';
+          setMsg('err', (data.error || 'จองไม่สำเร็จ') + sug);
+        }
+      } catch (e) {
+        setMsg('err', 'ส่งคำขอไม่สำเร็จ');
+      } finally {
+        els.submit.disabled = false; els.submit.textContent = 'ยืนยันการจอง';
+      }
+    });
+
+    // เริ่มต้น
+    els.date.value = todayYMD();
+    loadSlots();
+  </script>
+</body>
+</html>
